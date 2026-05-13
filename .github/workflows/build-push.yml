@@ -1,4 +1,4 @@
-name: Build and Push to ECR
+name: Minecraft Build and Push
 
 on:
   push:
@@ -7,10 +7,13 @@ on:
 
 env:
   AWS_REGION: us-east-1
-  ECR_REPOSITORY: cs312-wordpress-lab
+  # The ECR repository Terraform created for you
+  ECR_REPOSITORY: cs312-minecraft-rhandoua
+  # The official image we are re-tagging
+  UPSTREAM_IMAGE: itzg/minecraft-server:latest
 
 jobs:
-  build-test-push:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -28,36 +31,36 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build Docker image
+      - name: Pull, Tag, and Smoke Test
         run: |
-          docker build -t ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }} .
+          # 1. Pull the official image
+          docker pull ${{ env.UPSTREAM_IMAGE }}
+          
+          # 2. Tag it for your ECR
+          docker tag ${{ env.UPSTREAM_IMAGE }} ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
+          
+          # 3. Smoke Test (Required by Ops 3)
+          docker run -d --name smoke_test -e EULA=TRUE ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
+          
+          echo "Waiting for Minecraft to initialize..."
+          TIMEOUT=120
+          ELAPSED=0
+          while ! docker logs smoke_test 2>&1 | grep -q "Done"; do
+            if [ $ELAPSED -ge $TIMEOUT ]; then
+              echo "Smoke test timed out!"
+              docker stop smoke_test && docker rm smoke_test
+              exit 1
+            fi
+            sleep 10
+            ELAPSED=$((ELAPSED+10))
+            echo "Still waiting... ($ELAPSED seconds)"
+          done
+          echo "Smoke test passed!"
+          docker stop smoke_test && docker rm smoke_test
 
-      - name: Smoke test
-        run: |
-          # Start container temporarily for testing
-          docker run -d --name test -p 8080:80 ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
-          
-          # Wait for the container to initialize
-          sleep 10
-          
-          # Verify health page returns HTTP 200
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health.php)
-          
-          # Cleanup test container
-          docker stop test
-          docker rm test
-          
-          if [ "$STATUS" != "200" ]; then
-            echo "Smoke test failed with status $STATUS"
-            exit 1
-          fi
-          echo "Smoke test passed with status $STATUS"
-
-      - name: Tag and push to ECR
+      - name: Push to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          # Tag and push the image to your private AWS ECR repository
-          docker tag ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }} \
-            $ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
+          docker tag ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }} $ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
           docker push $ECR_REGISTRY/${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}

@@ -1,0 +1,64 @@
+---
+- name: Ops 3 Minecraft Deployment
+  hosts: minecraft
+  become: true
+
+  vars:
+    # These point to your MANUAL resources
+    ecr_url: "339713044328.dkr.ecr.us-east-1.amazonaws.com/cs312-minecraft-rhandoua"
+    s3_bucket: "cs312-minecraft-backups-rhandoua"
+    
+    ecr_image: "{{ ecr_url }}:v1.1.5"
+    mc_data_path: "/opt/minecraft/data"
+
+  tasks:
+    - name: Force apt update
+      shell: apt-get update
+      changed_when: false
+
+    - name: Install Docker and Prerequisites
+      apt:
+        name: [docker.io, python3-pip, python3-docker, unzip]
+        state: present
+        update_cache: yes
+
+    - name: Install AWS CLI via Snap
+      snap:
+        name: aws-cli
+        classic: yes
+
+    - name: Create persistent data directory
+      file:
+        path: "{{ mc_data_path }}"
+        state: directory
+        mode: '0777'
+
+    - name: Restore World from S3
+      shell: |
+        /snap/bin/aws s3 cp s3://{{ s3_bucket }}/world_backup.tar.gz /tmp/world_backup.tar.gz || echo "No backup found"
+        if [ -f /tmp/world_backup.tar.gz ]; then
+          tar -xzf /tmp/world_backup.tar.gz -C {{ mc_data_path }}
+        fi
+      args:
+        executable: /bin/bash
+      register: restore_result
+      changed_when: "'No backup found' not in restore_result.stdout"
+
+    - name: Authenticate Docker to ECR
+      shell: |
+        /snap/bin/aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin {{ ecr_url.split('/')[0] }}
+      changed_when: false
+
+    - name: Start Minecraft Server
+      docker_container:
+        name: minecraft-server
+        image: "{{ ecr_image }}"
+        state: started
+        restart_policy: unless-stopped
+        ports:
+          - "25565:25565"
+        env:
+          EULA: "TRUE"
+          MOTD: "Ops 3 Server - rhandoua" 
+        volumes:
+          - "{{ mc_data_path }}:/data"

@@ -1,0 +1,29 @@
+# start
+terraform apply -var "key_name=cs312-key" -var "onid=rhandoua"
+
+# install ansible
+sudo apt update
+sudo apt install -y ansible
+mkdir -p ~/ansible-lab
+cd ~/ansible-lab
+
+# copy ansible files
+scp -i ~/.ssh/cs312-key.pem ansible.cfg inventory minecraft_playbook.yml ubuntu@[CONTROL_NODE_PUBLIC_IP]:~/ansible-lab
+
+# copy key
+scp -i C:\Users\abder\.ssh\cs312-key.pem C:\Users\abder\.ssh\cs312-key.pem ubuntu@[CONTROL_NODE_PUBLIC_IP]:~/cs312-key.pem
+
+# set permissions
+chmod 400 ~/cs312-key.pem
+
+# run ansible
+ansible-playbook minecraft_playbook.yml
+
+# nmap test
+nmap -sV -Pn -p 25565 [MANAGED_NODE_PUBLIC_IP]
+
+# show old world persistence
+ssh -i ~/cs312-key.pem ubuntu@[MANAGED_NODE_PRIVATE_IP] "cat /opt/minecraft/data/OLD_WORLD_PROOF.txt"
+
+# destroy/cleanup
+terraform destroy -var "key_name=cs312-key" -var "onid=rhandoua"

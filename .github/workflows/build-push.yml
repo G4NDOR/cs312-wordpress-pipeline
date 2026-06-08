@@ -1,17 +1,13 @@
-name: Minecraft Build and Push
-
+name: Build and Push to ECR
 on:
   push:
     tags:
       - 'v*'
-
 env:
   AWS_REGION: us-east-1
-  ECR_REPOSITORY: cs312-minecraft-rhandoua
-  UPSTREAM_IMAGE: itzg/minecraft-server:latest
-
+  ECR_REPOSITORY: cs312-wordpress-lab
 jobs:
-  publish:
+  build-test-push:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -29,32 +25,23 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Pull, Tag, and Smoke Test
+      - name: Build Docker image
         run: |
-          docker pull ${{ env.UPSTREAM_IMAGE }}
-          docker tag ${{ env.UPSTREAM_IMAGE }} ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
-          
-          echo "Starting Smoke Test..."
-          docker run -d --name smoke_test -e EULA=TRUE ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
-          
-          # Wait up to 4 minutes for Minecraft to start
-          TIMEOUT=240
-          ELAPSED=0
-          until docker logs smoke_test 2>&1 | grep -q "Done"; do
-            if [ $ELAPSED -ge $TIMEOUT ]; then
-              echo "Smoke test timed out."
-              docker logs smoke_test
-              docker stop smoke_test && docker rm smoke_test
-              exit 1
-            fi
-            sleep 10
-            ELAPSED=$((ELAPSED+10))
-            echo "Waiting... ($ELAPSED seconds)"
-          done
-          echo "Smoke test passed!"
-          docker stop smoke_test && docker rm smoke_test
+          docker build -t ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }} .
 
-      - name: Push to ECR
+      - name: Smoke test
+        run: |
+          docker run -d --name test -p 8080:80 ${{ env.ECR_REPOSITORY }}:${{ github.ref_name }}
+          sleep 10
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health.php)
+          docker stop test
+          if [ "$STATUS" != "200" ]; then
+            echo "Smoke test failed with status $STATUS"
+            exit 1
+          fi
+          echo "Smoke test passed with status $STATUS"
+
+      - name: Tag and push to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
